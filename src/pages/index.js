@@ -5,6 +5,7 @@ import TransitionManager from '../components/TransitionManager'
 import DynamicRenderer from '../components/DynamicRenderer'
 import useWebSocket from '../hooks/useWebSocket'
 import useTelemetry from '../hooks/useTelemetry'
+import { normalizeUISchema } from '../lib/SchemaAdapter'
 import {
   createSession,
   saveFormData,
@@ -114,18 +115,26 @@ export default function AuraGenPage() {
       if (typeof score === 'number') {
         setCognitiveScore(score)
       }
-    } else if (lastMessage.type === 'ui_generation_started') {
+    } else if (lastMessage.type === 'ui_generation_started' || lastMessage.type === 'generation_started') {
       setMode('loading')
     } else if (lastMessage.type === 'ui_generated' || lastMessage.type === 'generation_completed') {
-      const schema = lastMessage.schema || lastMessage.data?.schema
-      if (schema) {
-        setUiSchema(schema)
+      const rawSchema =
+        lastMessage.schema ||
+        lastMessage.data?.schema ||
+        lastMessage.data?.ui ||
+        lastMessage.ui
+      if (rawSchema) {
+        setUiSchema(normalizeUISchema(rawSchema))
         if (lastMessage.preservedData || lastMessage.data?.preservedData) {
           setPreservedFormData(prev => ({ ...prev, ...(lastMessage.preservedData || lastMessage.data?.preservedData) }))
         }
         setMode('wizard')
       }
-    } else if (lastMessage.type === 'ui_generation_failed' || lastMessage.type === 'generation_error') {
+    } else if (
+      lastMessage.type === 'ui_generation_failed' ||
+      lastMessage.type === 'generation_failed' ||
+      lastMessage.type === 'generation_error'
+    ) {
       setMode('original')
     }
   }, [lastMessage, setCognitiveScore])
