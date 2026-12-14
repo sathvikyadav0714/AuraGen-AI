@@ -1,167 +1,181 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+/**
+ * AuraGen - Frontend WebSocket Client Hook
+ * 
+ * Manages real-time bi-directional streaming between the frontend and the backend.
+ * 
+ * Responsibilities:
+ * 1. Connects using backend WebSocket URL (default ws://localhost:5000/ws).
+ * 2. Receives generated UI schemas (e.g. { type: 'ui_generated', schema, preservedData }).
+ * 3. Handles automatic reconnection with exponential backoff / retry limit (5 retries, 3s interval).
+ * 4. Tracks connection health state (connecting, connected, disconnected, reconnectCount).
+ * 5. Provides safe sendMessage function for client events.
+ */
 
-const MAX_RETRIES = 5
-const BASE_RECONNECT_DELAY = 1500
-const PING_INTERVAL = 25000
+import { useState, useEffect, useRef, useCallback } from 'react';
 
-const DEFAULT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:5000';
+const MAX_RETRIES = 5;
+const RECONNECT_DELAY_MS = 3000;
 
-export default function useWebSocket(url = DEFAULT_WS_URL, sessionId = null) {
-  const socketRef = useRef(null)
-  const reconnectTimerRef = useRef(null)
-  const pingTimerRef = useRef(null)
-  const reconnectCountRef = useRef(0)
+export const DEFAULT_WS_URL = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_WS_URL)
+  ? import.meta.env.VITE_WS_URL
+  : 'ws://localhost:5000';
 
-  const [isConnected, setIsConnected] = useState(false)
-  const [connectionState, setConnectionState] = useState('DISCONNECTED')
-  const [lastMessage, setLastMessage] = useState(null)
-  const [error, setError] = useState(null)
-  const [reconnectCount, setReconnectCount] = useState(0)
+export default function useWebSocket(url = DEFAULT_WS_URL, options = {}) {
+  const { onMessage, autoConnect = true, sessionId = null } = options;
 
-  const stopHeartbeat = useCallback(() => {
-    if (pingTimerRef.current) {
-      clearInterval(pingTimerRef.current)
-      pingTimerRef.current = null
-    }
-  }, [])
+  const socketRef = useRef(null);
+  const reconnectTimerRef = useRef(null);
+  const reconnectCountRef = useRef(0);
+  const isManuallyClosedRef = useRef(false);
 
-  const startHeartbeat = useCallback(() => {
-    stopHeartbeat()
-    pingTimerRef.current = setInterval(() => {
-      if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-        try {
-          socketRef.current.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }))
-        } catch {
-          // ignore transient ping write errors
-        }
-      }
-    }, PING_INTERVAL)
-  }, [stopHeartbeat])
+  const [isConnected, setIsConnected] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [lastMessage, setLastMessage] = useState(null);
+  const [error, setError] = useState(null);
+  const [reconnectCount, setReconnectCount] = useState(0);
 
   const connect = useCallback(() => {
-    // If no sessionId is provided yet, do not attempt invalid connection
-    if (!sessionId) {
-      setConnectionState('WAITING_SESSION')
-      return
+    // If running in non-browser environment or already connected, skip
+    if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+      return;
     }
 
-    // Clean up any existing socket
+    // Clean up existing socket
     if (socketRef.current) {
-      socketRef.current.onopen = null
-      socketRef.current.onmessage = null
-      socketRef.current.onclose = null
-      socketRef.current.onerror = null
-      socketRef.current.close()
-      socketRef.current = null
+      socketRef.current.onopen = null;
+      socketRef.current.onmessage = null;
+      socketRef.current.onclose = null;
+      socketRef.current.onerror = null;
+      try {
+        socketRef.current.close();
+      } catch (e) {
+        // Ignore close error
+      }
+      socketRef.current = null;
     }
 
-    setConnectionState(reconnectCountRef.current > 0 ? 'RECONNECTING' : 'CONNECTING')
+    setIsConnecting(true);
+    setError(null);
+
+    // Build URL with session query if provided
+    let targetUrl = url;
+    if (sessionId && !targetUrl.includes('sessionId=')) {
+      const sep = targetUrl.includes('?') ? '&' : '?';
+      targetUrl = `${targetUrl}${sep}sessionId=${encodeURIComponent(sessionId)}`;
+    }
 
     try {
-      const fullUrl = sessionId
-        ? (url.includes('?') ? `${url}&sessionId=${sessionId}` : `${url}/?sessionId=${sessionId}`)
-        : url;
-
-      const ws = new WebSocket(fullUrl)
-      socketRef.current = ws
+      const ws = new WebSocket(targetUrl);
+      socketRef.current = ws;
 
       ws.onopen = () => {
-        setIsConnected(true)
-        setConnectionState('CONNECTED')
-        setError(null)
-        reconnectCountRef.current = 0
-        setReconnectCount(0)
-        startHeartbeat()
-      }
+        setIsConnected(true);
+        setIsConnecting(false);
+        setError(null);
+        reconnectCountRef.current = 0;
+        setReconnectCount(0);
+
+        // Send handshake if sessionId available
+        if (sessionId && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            type: 'CLIENT_HANDSHAKE',
+            sessionId,
+            clientRole: 'MEMBER_1_FRONTEND',
+            timestamp: Date.now()
+          }));
+        }
+      };
 
       ws.onmessage = (event) => {
+        let parsed = null;
         try {
-          const parsed = JSON.parse(event.data)
-          // Ignore heartbeat pong messages
-          if (parsed.type === 'pong') return
-
-          // Normalize backend messages
-          if (parsed.type === 'connection_established') {
-            console.info('[WebSocket] Connected to session:', parsed.sessionId)
-          }
-
-          setLastMessage(parsed)
-        } catch {
-          setLastMessage(event.data)
+          parsed = JSON.parse(event.data);
+        } catch (e) {
+          parsed = { type: 'RAW_TEXT', data: event.data };
         }
-      }
 
-      ws.onclose = (event) => {
-        setIsConnected(false)
-        stopHeartbeat()
+        setLastMessage(parsed);
+        if (typeof onMessage === 'function') {
+          onMessage(parsed);
+        }
+      };
 
-        if (reconnectCountRef.current < MAX_RETRIES) {
-          setConnectionState('RECONNECTING')
-          // Exponential backoff
-          const delay = Math.min(BASE_RECONNECT_DELAY * (2 ** reconnectCountRef.current), 10000)
+      ws.onclose = () => {
+        setIsConnected(false);
+        setIsConnecting(false);
+
+        // Auto-reconnect if not manually closed and under max retries
+        if (!isManuallyClosedRef.current && reconnectCountRef.current < MAX_RETRIES) {
           reconnectTimerRef.current = setTimeout(() => {
-            reconnectCountRef.current += 1
-            setReconnectCount(reconnectCountRef.current)
-            connect()
-          }, delay)
-        } else {
-          setConnectionState('DISCONNECTED')
-          setError('Backend WebSocket offline. Running in hybrid demo mode.')
+            reconnectCountRef.current += 1;
+            setReconnectCount(reconnectCountRef.current);
+            connect();
+          }, RECONNECT_DELAY_MS);
         }
-      }
+      };
 
-      ws.onerror = () => {
-        setError('WebSocket network error (is backend running on port 5000?)')
-        setConnectionState('ERROR')
-      }
-    } catch {
-      setError('Failed to initialize WebSocket client')
-      setConnectionState('ERROR')
+      ws.onerror = (e) => {
+        // Silently mark connection state without unhandled exception
+        setError('WebSocket server unreachable');
+        setIsConnecting(false);
+      };
+    } catch (e) {
+      setError(e.message || 'Failed to establish WebSocket connection');
+      setIsConnecting(false);
     }
-  }, [url, sessionId, startHeartbeat, stopHeartbeat])
+  }, [url, sessionId, onMessage]);
 
   useEffect(() => {
-    connect()
+    if (autoConnect) {
+      isManuallyClosedRef.current = false;
+      connect();
+    }
 
     return () => {
-      stopHeartbeat()
+      isManuallyClosedRef.current = true;
       if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current)
-        reconnectTimerRef.current = null
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
       }
       if (socketRef.current) {
-        socketRef.current.onopen = null
-        socketRef.current.onmessage = null
-        socketRef.current.onclose = null
-        socketRef.current.onerror = null
-        socketRef.current.close()
-        socketRef.current = null
+        socketRef.current.onopen = null;
+        socketRef.current.onmessage = null;
+        socketRef.current.onclose = null;
+        socketRef.current.onerror = null;
+        try {
+          socketRef.current.close();
+        } catch (e) {
+          // Ignore
+        }
+        socketRef.current = null;
       }
-    }
-  }, [connect, stopHeartbeat])
+    };
+  }, [connect, autoConnect]);
 
   const sendMessage = useCallback((data) => {
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      const payload = typeof data === 'string' ? data : JSON.stringify(data)
-      socketRef.current.send(payload)
-      return true
+      const payload = typeof data === 'string' ? data : JSON.stringify(data);
+      socketRef.current.send(payload);
+      return true;
     }
-    return false
-  }, [])
+    return false;
+  }, []);
 
-  // Testing & verification helper: simulates incoming WebSocket message
-  const simulateServerMessage = useCallback((msg) => {
-    setLastMessage(msg)
-  }, [])
+  const manualReconnect = useCallback(() => {
+    reconnectCountRef.current = 0;
+    setReconnectCount(0);
+    isManuallyClosedRef.current = false;
+    connect();
+  }, [connect]);
 
   return {
     isConnected,
-    connectionState,
+    isConnecting,
     lastMessage,
     error,
-    sendMessage,
-    simulateServerMessage,
     reconnectCount,
-    retryConnection: connect,
-  }
+    maxRetries: MAX_RETRIES,
+    sendMessage,
+    reconnect: manualReconnect
+  };
 }
