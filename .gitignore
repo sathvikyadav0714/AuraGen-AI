@@ -23,3 +23,8 @@ preview.html
 *.njsproj
 *.sln
 *.sw?
+
+# Temporary review files
+review-files/
+AuraGen-Review.zip
+member4-review.txt

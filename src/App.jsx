@@ -40,8 +40,7 @@ export default function App() {
       wsLastMessage.type === 'ui_generated' ||
       wsLastMessage.type === 'UI_GENERATED'
     ) {
-      console.log('[AuraGen] AI generated UI received:', wsLastMessage);
-
+console.log('[AuraGen] FULL AI RESPONSE:', JSON.stringify(wsLastMessage, null, 2));
       setAdaptiveUiPayload(wsLastMessage);
       setShowAdaptiveBanner(true);
     }
