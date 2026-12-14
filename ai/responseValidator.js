@@ -1,40 +1,18 @@
 
-import { ALLOWED_UI_COMPONENTS } from "./designSystem.js";
 
-// Allowed properties for each part of the UI schema
-const ALLOWED_TOP_LEVEL_KEYS = [
-    "steps",
-    "metadata",
-    "preservedData"
-];
+import {
+    ALLOWED_UI_COMPONENTS,
+    ALLOWED_TOP_LEVEL_KEYS,
+    REQUIRED_TOP_LEVEL_KEYS,
+    ALLOWED_STEP_KEYS,
+    REQUIRED_STEP_KEYS,
+    ALLOWED_COMPONENT_KEYS,
+    REQUIRED_COMPONENT_KEYS,
+    ALLOWED_OPTION_KEYS,
+    COMPONENTS_REQUIRING_OPTIONS
+} from "./designSystem.js";
 
-const ALLOWED_STEP_KEYS = [
-    "id",
-    "title",
-    "description",
-    "components",
-    "validation"
-];
-
-const ALLOWED_COMPONENT_KEYS = [
-    "type",
-    "id",
-    "label",
-    "name",
-    "placeholder",
-    "required",
-    "options",
-    "rows",
-    "min",
-    "max",
-    "validation",
-    "defaultValue",
-    "message",
-    "value",
-    "text"
-];
-
-// Helper: Check whether a value is a plain object
+// Check whether a value is a plain object
 function isPlainObject(value) {
     return (
         typeof value === "object" &&
@@ -43,24 +21,35 @@ function isPlainObject(value) {
     );
 }
 
-// Helper: Check for unexpected properties
-function checkAllowedKeys(object, allowedKeys, sectionName) {
-    const unexpectedKeys = Object.keys(object).filter(
+// Check for unsupported properties
+function checkAllowedKeys(object, allowedKeys, section) {
+    const unexpected = Object.keys(object).filter(
         key => !allowedKeys.includes(key)
     );
 
-    if (unexpectedKeys.length > 0) {
+    if (unexpected.length > 0) {
         throw new Error(
-            `Unexpected ${sectionName} properties: ${unexpectedKeys.join(", ")}`
+            `Unexpected ${section} properties: ${unexpected.join(", ")}`
         );
     }
 }
 
-// Main AI response validator
-export function validateAIResponse(response) {
+// Validate optional properties
+function validateOptionalTypes(object, properties, location) {
+    for (const [property, expectedType] of Object.entries(properties)) {
+        const value = object[property];
 
-    // Step 1: Check response
-    if (typeof response !== "string" || response.trim() === "") {
+        if (value !== undefined && typeof value !== expectedType) {
+            throw new Error(
+                `${location} ${property} must be a ${expectedType}.`
+            );
+        }
+    }
+}
+
+// Main validator
+export function validateAIResponse(response) {
+    if (typeof response !== "string" || !response.trim()) {
         return {
             valid: false,
             error: "AI response must be a non-empty string."
@@ -68,71 +57,85 @@ export function validateAIResponse(response) {
     }
 
     try {
+        // Parse JSON
+        const parsed = JSON.parse(response);
 
-        // Step 2: Parse JSON
-        const parsedResponse = JSON.parse(response);
-
-        // Step 3: Validate root object
-        if (!isPlainObject(parsedResponse)) {
+        // Validate root object
+        if (!isPlainObject(parsed)) {
             throw new Error("AI response must be a JSON object.");
         }
 
-        // Step 4: Validate top-level properties
+        // Validate top-level keys
         checkAllowedKeys(
-            parsedResponse,
+            parsed,
             ALLOWED_TOP_LEVEL_KEYS,
             "top-level"
         );
 
-        // Step 5: Validate steps
+        for (const key of REQUIRED_TOP_LEVEL_KEYS) {
+            if (!(key in parsed)) {
+                throw new Error(`Missing required top-level key: ${key}`);
+            }
+        }
+
         if (
-            !Array.isArray(parsedResponse.steps) ||
-            parsedResponse.steps.length === 0
+            !Array.isArray(parsed.steps) ||
+            parsed.steps.length < 1 ||
+            parsed.steps.length > 20
         ) {
-            throw new Error("Response must contain at least one UI step.");
+            throw new Error(
+                "Steps must be an array containing 1 to 20 items."
+            );
         }
 
-        if (parsedResponse.steps.length > 20) {
-            throw new Error("Response cannot contain more than 20 steps.");
+        if (
+            parsed.metadata !== undefined &&
+            !isPlainObject(parsed.metadata)
+        ) {
+            throw new Error("Metadata must be an object.");
         }
 
-        // Step 6: Validate each step
-        parsedResponse.steps.forEach((step, stepIndex) => {
+        if (
+            parsed.preservedData !== undefined &&
+            !isPlainObject(parsed.preservedData)
+        ) {
+            throw new Error("Preserved data must be an object.");
+        }
+
+        // Validate every step
+        parsed.steps.forEach((step, stepIndex) => {
+            const location = `Step ${stepIndex + 1}`;
 
             if (!isPlainObject(step)) {
-                throw new Error(`Step ${stepIndex + 1} must be an object.`);
+                throw new Error(`${location} must be an object.`);
             }
 
-            checkAllowedKeys(
-                step,
-                ALLOWED_STEP_KEYS,
-                `step ${stepIndex + 1}`
-            );
+            checkAllowedKeys(step, ALLOWED_STEP_KEYS, location);
+
+            for (const key of REQUIRED_STEP_KEYS) {
+                if (!(key in step)) {
+                    throw new Error(`${location} is missing ${key}.`);
+                }
+            }
 
             if (
                 typeof step.id !== "string" ||
-                step.id.trim() === ""
+                !step.id.trim()
             ) {
-                throw new Error(
-                    `Step ${stepIndex + 1} must have a valid id.`
-                );
+                throw new Error(`${location} must have a valid ID.`);
             }
 
-            if (
-                step.title !== undefined &&
-                typeof step.title !== "string"
-            ) {
-                throw new Error(
-                    `Step ${stepIndex + 1} title must be a string.`
-                );
-            }
+            validateOptionalTypes(step, {
+                title: "string",
+                description: "string"
+            }, location);
 
             if (
-                step.description !== undefined &&
-                typeof step.description !== "string"
+                step.validation !== undefined &&
+                !isPlainObject(step.validation)
             ) {
                 throw new Error(
-                    `Step ${stepIndex + 1} description must be a string.`
+                    `${location} validation must be an object.`
                 );
             }
 
@@ -141,27 +144,35 @@ export function validateAIResponse(response) {
                 step.components.length === 0
             ) {
                 throw new Error(
-                    `Step ${stepIndex + 1} must contain at least one component.`
+                    `${location} must contain at least one component.`
                 );
             }
 
-            // Step 7: Validate components inside each step
+            // Validate every component
             step.components.forEach((component, componentIndex) => {
-
-                const location =
-                    `Step ${stepIndex + 1}, component ${componentIndex + 1}`;
+                const componentLocation =
+                    `${location}, component ${componentIndex + 1}`;
 
                 if (!isPlainObject(component)) {
-                    throw new Error(`${location} must be an object.`);
+                    throw new Error(
+                        `${componentLocation} must be an object.`
+                    );
                 }
 
                 checkAllowedKeys(
                     component,
                     ALLOWED_COMPONENT_KEYS,
-                    location
+                    componentLocation
                 );
 
-                // Validate component type
+                for (const key of REQUIRED_COMPONENT_KEYS) {
+                    if (!(key in component)) {
+                        throw new Error(
+                            `${componentLocation} is missing ${key}.`
+                        );
+                    }
+                }
+
                 if (
                     typeof component.type !== "string" ||
                     !Object.prototype.hasOwnProperty.call(
@@ -170,86 +181,30 @@ export function validateAIResponse(response) {
                     )
                 ) {
                     throw new Error(
-                        `${location} has an unsupported component type: ${component.type}`
+                        `${componentLocation} has an unsupported component type.`
                     );
                 }
 
-                // Validate component ID
                 if (
                     typeof component.id !== "string" ||
-                    component.id.trim() === ""
+                    !component.id.trim()
                 ) {
                     throw new Error(
-                        `${location} must have a valid id.`
+                        `${componentLocation} must have a valid ID.`
                     );
                 }
 
-                // Validate field name
-                if (
-                    component.name !== undefined &&
-                    typeof component.name !== "string"
-                ) {
-                    throw new Error(
-                        `${location} name must be a string.`
-                    );
-                }
-
-                // Validate label
-                if (
-                    component.label !== undefined &&
-                    typeof component.label !== "string"
-                ) {
-                    throw new Error(
-                        `${location} label must be a string.`
-                    );
-                }
-
-                // Validate placeholder
-                if (
-                    component.placeholder !== undefined &&
-                    typeof component.placeholder !== "string"
-                ) {
-                    throw new Error(
-                        `${location} placeholder must be a string.`
-                    );
-                }
-
-                // Validate required
-                if (
-                    component.required !== undefined &&
-                    typeof component.required !== "boolean"
-                ) {
-                    throw new Error(
-                        `${location} required must be true or false.`
-                    );
-                }
-
-                // Validate options
-                if (component.options !== undefined) {
-
-                    if (!Array.isArray(component.options)) {
-                        throw new Error(
-                            `${location} options must be an array.`
-                        );
-                    }
-
-                    component.options.forEach((option, optionIndex) => {
-
-                        if (
-                            !isPlainObject(option) ||
-                            typeof option.value !== "string" ||
-                            typeof option.label !== "string"
-                        ) {
-                            throw new Error(
-                                `${location} option ${optionIndex + 1} must contain string value and label properties.`
-                            );
-                        }
-                    });
-                }
+                validateOptionalTypes(component, {
+                    name: "string",
+                    label: "string",
+                    placeholder: "string",
+                    message: "string",
+                    text: "string",
+                    required: "boolean"
+                }, componentLocation);
 
                 // Validate numeric properties
-                ["rows", "min", "max"].forEach(property => {
-
+                for (const property of ["rows", "min", "max"]) {
                     if (
                         component[property] !== undefined &&
                         (
@@ -258,66 +213,119 @@ export function validateAIResponse(response) {
                         )
                     ) {
                         throw new Error(
-                            `${location} ${property} must be a valid number.`
+                            `${componentLocation} ${property} must be a valid number.`
                         );
                     }
-                });
+                }
 
-                // Validate text properties
-                ["message", "text"].forEach(property => {
+                if (
+                    component.min !== undefined &&
+                    component.max !== undefined &&
+                    component.min > component.max
+                ) {
+                    throw new Error(
+                        `${componentLocation} min cannot exceed max.`
+                    );
+                }
 
-                    if (
-                        component[property] !== undefined &&
-                        typeof component[property] !== "string"
-                    ) {
+                // Choice components must have options
+                const needsOptions =
+                    COMPONENTS_REQUIRING_OPTIONS.includes(component.type);
+
+                if (needsOptions && !Array.isArray(component.options)) {
+                    throw new Error(
+                        `${componentLocation} requires an options array.`
+                    );
+                }
+
+                if (component.options !== undefined) {
+                    if (!Array.isArray(component.options)) {
                         throw new Error(
-                            `${location} ${property} must be a string.`
+                            `${componentLocation} options must be an array.`
                         );
                     }
-                });
 
-                // Validate validation configuration
+                    component.options.forEach((option, optionIndex) => {
+                        const optionLocation =
+                            `${componentLocation}, option ${optionIndex + 1}`;
+
+                        if (!isPlainObject(option)) {
+                            throw new Error(
+                                `${optionLocation} must be an object.`
+                            );
+                        }
+
+                        checkAllowedKeys(
+                            option,
+                            ALLOWED_OPTION_KEYS,
+                            optionLocation
+                        );
+
+                        if (
+                            typeof option.value !== "string" ||
+                            typeof option.label !== "string"
+                        ) {
+                            throw new Error(
+                                `${optionLocation} must contain string value and label properties.`
+                            );
+                        }
+                    });
+                }
+
+                // Validate InfoBlock
+                if (
+                    component.type === "InfoBlock" &&
+                    typeof component.message !== "string"
+                ) {
+                    throw new Error(
+                        `${componentLocation} requires a message string.`
+                    );
+                }
+
+                // Validate ProgressBar
+                if (
+                    component.type === "ProgressBar" &&
+                    component.value !== undefined &&
+                    (
+                        typeof component.value !== "number" ||
+                        !Number.isFinite(component.value)
+                    )
+                ) {
+                    throw new Error(
+                        `${componentLocation} value must be a number.`
+                    );
+                }
+
+                // Validate Heading and Paragraph
+                if (
+                    ["Heading", "Paragraph"].includes(component.type) &&
+                    typeof component.text !== "string"
+                ) {
+                    throw new Error(
+                        `${componentLocation} requires a text string.`
+                    );
+                }
+
                 if (
                     component.validation !== undefined &&
                     !isPlainObject(component.validation)
                 ) {
                     throw new Error(
-                        `${location} validation must be an object.`
+                        `${componentLocation} validation must be an object.`
                     );
                 }
             });
         });
 
-        // Step 8: Validate optional metadata
-        if (
-            parsedResponse.metadata !== undefined &&
-            !isPlainObject(parsedResponse.metadata)
-        ) {
-            throw new Error("Metadata must be an object.");
-        }
-
-        // Step 9: Validate optional preserved data
-        if (
-            parsedResponse.preservedData !== undefined &&
-            !isPlainObject(parsedResponse.preservedData)
-        ) {
-            throw new Error("Preserved data must be an object.");
-        }
-
-        // Step 10: Return validated schema
         return {
             valid: true,
-            data: parsedResponse
+            data: parsed
         };
 
     } catch (error) {
-
         return {
             valid: false,
             error: error.message
         };
     }
 }
-
-
-
