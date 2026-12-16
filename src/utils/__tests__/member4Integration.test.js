@@ -102,3 +102,56 @@ test('Form validation catches invalid email, phone, and excessive loan-to-income
   assert.equal(result.isValid, false);
   assert.ok(result.errors.loanAmount);
 });
+
+test('ASTValidator accepts Member 3 common JSON schema across all 13 UI component types', () => {
+  const member3CommonSchema = {
+    steps: [
+      {
+        id: 'step-1',
+        title: 'Complete Schema Coverage',
+        description: 'Tests all 13 UI primitives produced by Member 3',
+        components: [
+          { type: 'Heading', id: 'h1', text: 'Guided Loan Application' },
+          { type: 'Paragraph', id: 'p1', text: 'Please verify your details below.' },
+          { type: 'ProgressBar', id: 'prog1', label: 'Completion', value: 40 },
+          { type: 'Divider', id: 'div1' },
+          { type: 'TextInput', id: 'full-name', name: 'fullName', label: 'Full Name', placeholder: 'Enter name', required: true },
+          { type: 'NumberInput', id: 'income', name: 'annualIncome', label: 'Annual Income', min: 0, required: true },
+          { type: 'EmailInput', id: 'email-addr', name: 'email', label: 'Email', required: true },
+          { type: 'PhoneInput', id: 'phone-num', name: 'phone', label: 'Phone', required: true },
+          {
+            type: 'SelectInput',
+            id: 'emp',
+            name: 'employmentStatus',
+            label: 'Employment',
+            options: [{ value: 'salaried', label: 'Salaried' }],
+          },
+          { type: 'TextArea', id: 'notes', name: 'notes', label: 'Notes', rows: 3 },
+          {
+            type: 'RadioGroup',
+            id: 'urgency',
+            name: 'urgency',
+            label: 'Urgency',
+            options: [{ value: 'standard', label: 'Standard' }],
+          },
+          {
+            type: 'CheckboxGroup',
+            id: 'docs',
+            name: 'documents',
+            label: 'Documents',
+            options: [{ value: 'pan', label: 'PAN Card' }],
+          },
+          { type: 'InfoBlock', id: 'info1', label: 'Encrypted', message: 'Your data is preserved safely.' },
+        ],
+      },
+    ],
+    metadata: { source: 'groq-llama-3.3-70b' },
+    preservedData: { fullName: 'Abhijit Sahoo' },
+  };
+
+  const normalized = normalizeUISchema(member3CommonSchema);
+  const validation = validateUISchema(normalized);
+
+  assert.equal(validation.valid, true, validation.errors.join('; '));
+  assert.equal(normalized.steps[0].components.length, 13);
+});

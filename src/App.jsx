@@ -45,6 +45,30 @@ export default function App() {
   const [adaptiveSchema, setAdaptiveSchema] = useState(null);
   const [preservedFormData, setPreservedFormData] = useState(() => loadDraftFormData() || {});
   const [wizardCompleted, setWizardCompleted] = useState(null);
+  const [showJsonTester, setShowJsonTester] = useState(false);
+  const [jsonInputText, setJsonInputText] = useState(() => JSON.stringify({
+    steps: [
+      {
+        id: 'step-1',
+        title: 'Quick Verification',
+        description: 'Testing Member 3 common JSON schema directly in DynamicRenderer',
+        components: [
+          { type: 'TextInput', id: 'full-name', name: 'fullName', label: 'Full Name', placeholder: 'Enter your name', required: true },
+          { type: 'EmailInput', id: 'email-addr', name: 'email', label: 'Email Address', required: true }
+        ]
+      },
+      {
+        id: 'step-2',
+        title: 'Loan Details',
+        components: [
+          { type: 'NumberInput', id: 'loan-amt', name: 'loanAmount', label: 'Loan Amount (₹)', min: 1000, required: true }
+        ]
+      }
+    ],
+    metadata: { source: 'member3-ai-test' },
+    preservedData: {}
+  }, null, 2));
+  const [jsonParseError, setJsonParseError] = useState(null);
   const adaptiveTriggeredRef = useRef(false);
   const adaptiveFallbackTimerRef = useRef(null);
 
@@ -562,6 +586,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setJsonParseError(null);
+                  setShowJsonTester((prev) => !prev);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-700/60 text-emerald-300 font-semibold text-[11px] flex items-center gap-1.5 transition"
+              >
+                <span>🧪</span>
+                <span>Paste AI JSON</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   resetTelemetry();
                   adaptiveTriggeredRef.current = false;
                   setWizardCompleted(null);
@@ -580,6 +616,63 @@ export default function App() {
       {/* Main Container: 2-Column Responsive Dashboard Layout */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Member 3 Standalone AI Schema Integration Tester */}
+          {showJsonTester && (
+            <div className="col-span-1 lg:col-span-12 p-5 rounded-3xl bg-slate-900/90 border border-emerald-500/40 shadow-2xl space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-extrabold text-emerald-300">
+                    Member 3 AI JSON Integration Tester
+                  </h4>
+                  <p className="text-xs text-slate-400">
+                    Paste raw Groq AI JSON output below to validate and render it directly inside Member 4&apos;s DynamicRenderer.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowJsonTester(false)}
+                  className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                >
+                  Close ✕
+                </button>
+              </div>
+              <textarea
+                rows={7}
+                value={jsonInputText}
+                onChange={(e) => setJsonInputText(e.target.value)}
+                className="w-full rounded-xl bg-slate-950/90 border border-slate-700 p-3 font-mono text-xs text-emerald-200 focus:outline-none focus:border-emerald-400"
+                placeholder="Paste Member 3 AI JSON here..."
+              />
+              {jsonParseError && (
+                <p className="text-xs text-rose-400 font-mono">JSON Syntax Error: {jsonParseError}</p>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      const parsed = JSON.parse(jsonInputText);
+                      setJsonParseError(null);
+                      if (parsed?.preservedData && typeof parsed.preservedData === 'object') {
+                        setPreservedFormData((prev) => ({ ...prev, ...parsed.preservedData }));
+                      }
+                      setAdaptiveUiPayload({ type: 'ui_generated', source: 'Direct AI JSON Tester', schema: parsed });
+                      setAdaptiveSchema(normalizeUISchema(parsed));
+                      setShowAdaptiveBanner(true);
+                      setWizardCompleted(null);
+                      setUiMode('adaptive');
+                    } catch (err) {
+                      setJsonParseError(err.message);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
+                >
+                  Validate &amp; Render AI JSON
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Task 4: Inbound Generative UI Notification Banner */}
           {showAdaptiveBanner && adaptiveUiPayload && (
             <div className="col-span-1 lg:col-span-12 p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-indigo-950/90 via-purple-950/80 to-slate-950/90 border-2 border-indigo-500/60 shadow-2xl animate-fadeIn space-y-3">
