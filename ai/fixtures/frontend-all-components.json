@@ -1,0 +1,107 @@
+
+{
+  "steps": [
+    {
+      "id": "component-test-step",
+      "title": "AuraGen Component Compatibility Test",
+      "description": "Testing all supported UI components.",
+      "components": [
+        {
+          "type": "TextInput",
+          "id": "test-text",
+          "name": "testText",
+          "label": "Full Name",
+          "placeholder": "Enter your name",
+          "required": true
+        },
+        {
+          "type": "NumberInput",
+          "id": "test-number",
+          "name": "testNumber",
+          "label": "Age",
+          "min": 1,
+          "max": 100
+        },
+        {
+          "type": "EmailInput",
+          "id": "test-email",
+          "name": "testEmail",
+          "label": "Email Address"
+        },
+        {
+          "type": "PhoneInput",
+          "id": "test-phone",
+          "name": "testPhone",
+          "label": "Phone Number"
+        },
+        {
+          "type": "SelectInput",
+          "id": "test-select",
+          "name": "testSelect",
+          "label": "Department",
+          "options": [
+            { "value": "it", "label": "IT" },
+            { "value": "hr", "label": "HR" }
+          ]
+        },
+        {
+          "type": "TextArea",
+          "id": "test-textarea",
+          "name": "testComments",
+          "label": "Comments",
+          "placeholder": "Enter comments",
+          "rows": 4
+        },
+        {
+          "type": "RadioGroup",
+          "id": "test-radio",
+          "name": "testRadio",
+          "label": "Employment Type",
+          "options": [
+            { "value": "fulltime", "label": "Full Time" },
+            { "value": "parttime", "label": "Part Time" }
+          ]
+        },
+        {
+          "type": "CheckboxGroup",
+          "id": "test-checkbox",
+          "name": "testCheckbox",
+          "label": "Skills",
+          "options": [
+            { "value": "python", "label": "Python" },
+            { "value": "sql", "label": "SQL" }
+          ]
+        },
+        {
+          "type": "InfoBlock",
+          "id": "test-info",
+          "message": "Please provide accurate information."
+        },
+        {
+          "type": "ProgressBar",
+          "id": "test-progress",
+          "label": "Application Progress",
+          "value": 60
+        },
+        {
+          "type": "Heading",
+          "id": "test-heading",
+          "text": "Additional Information"
+        },
+        {
+          "type": "Paragraph",
+          "id": "test-paragraph",
+          "text": "Please review your information before submitting."
+        },
+        {
+          "type": "Divider",
+          "id": "test-divider"
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "purpose": "Frontend component compatibility testing"
+  },
+  "preservedData": {}
+}
