@@ -32,6 +32,9 @@ const MODEL_NAME =
 const REQUEST_TIMEOUT = 120000;
 const MAX_ATTEMPTS = 3;
 
+// Maximum additional attempts to correct invalid AI JSON
+const MAX_SCHEMA_REPAIR_ATTEMPTS = 2;
+
 // ==========================================
 // 3. CREATE GROQ CLIENT
 // ==========================================
@@ -61,7 +64,7 @@ function wait(ms) {
 }
 
 // ==========================================
-// 5. GROQ RETRY FUNCTION
+// 5. GROQ API RETRY FUNCTION
 // ==========================================
 
 async function generateWithRetry(
@@ -72,7 +75,7 @@ async function generateWithRetry(
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
             console.log(
-                `Groq attempt ${attempt}/${maxAttempts}`
+                `Groq API attempt ${attempt}/${maxAttempts}`
             );
 
             return await groq.chat.completions.create(request);
@@ -108,15 +111,82 @@ async function generateWithRetry(
     }
 
     throw new Error(
-        "Groq generation failed after all retry attempts."
+        "Groq generation failed after all API retry attempts."
     );
 }
 
 // ==========================================
-// 6. MAIN AI GENERATION FUNCTION
+// 6. BUILD JSON CORRECTION MESSAGE
 // ==========================================
 
-export async function generateUI(formContext) {
+function buildCorrectionMessage(validationError) {
+    return `
+Your previous AI-generated JSON response failed validation.
+
+VALIDATION ERROR:
+${validationError}
+
+Please correct the previous JSON response.
+
+IMPORTANT RULES:
+
+1. Follow the original AuraGen system prompt.
+2. Use only these top-level properties:
+   - steps
+   - metadata
+   - preservedData
+
+3. Every step must contain:
+   - id
+   - components
+
+4. Every component must contain:
+   - type
+   - id
+
+5. Use only the 13 supported UI component types:
+   - TextInput
+   - NumberInput
+   - EmailInput
+   - PhoneInput
+   - SelectInput
+   - TextArea
+   - RadioGroup
+   - CheckboxGroup
+   - InfoBlock
+   - ProgressBar
+   - Heading
+   - Paragraph
+   - Divider
+
+6. Use only properties permitted by the original system prompt.
+
+7. SelectInput, RadioGroup and CheckboxGroup must contain
+   valid options arrays with string value and label properties.
+
+8. InfoBlock must contain a message string.
+
+9. Heading and Paragraph must contain a text string.
+
+10. Preserve the original form data and user context.
+
+11. Do not invent missing information.
+
+12. Do not generate HTML, CSS or JavaScript.
+
+13. Return a complete, valid JSON object only.
+
+14. Do not include Markdown code fences or explanations.
+
+Correct the previous response instead of generating an unrelated interface.
+`;
+}
+
+// ==========================================
+// 7. MAIN AI GENERATION FUNCTION
+// ==========================================
+
+export async function generateUI(formContext, options = {}) {
     try {
 
         // STEP 1: VALIDATE FORM CONTEXT
@@ -181,77 +251,135 @@ export async function generateUI(formContext) {
 
         // STEP 7: INITIALIZE GROQ
 
-        const groq = createGroqClient();
+        const groq = options?.groqClient ?? createGroqClient();
 
         console.log("\n===== AURAGEN GROQ AI SERVICE =====");
         console.log("Preparing Groq request...");
 
-        // STEP 8: GENERATE ACTUAL UI JSON USING GROQ
+        // STEP 8: PREPARE CONVERSATION
 
-        const response = await generateWithRetry(groq, {
-            model: MODEL_NAME,
-
-            messages: [
-                {
-                    role: "system",
-                    content: UI_GENERATION_PROMPT
-                },
-                {
-                    role: "user",
-                    content: userMessage
-                }
-            ],
-
-            temperature: 0.2,
-            max_completion_tokens: 2048,
-
-            response_format: {
-                type: "json_object"
+        const messages = [
+            {
+                role: "system",
+                content: UI_GENERATION_PROMPT
+            },
+            {
+                role: "user",
+                content: userMessage
             }
-        });
+        ];
 
-        // STEP 9: READ GROQ RESPONSE
+        let lastValidationError = "";
 
-        const aiText =
-            response.choices?.[0]?.message?.content;
+        // STEP 9: GENERATE AND VALIDATE AI JSON
 
-        if (
-            typeof aiText !== "string" ||
-            !aiText.trim()
+        for (
+            let repairAttempt = 0;
+            repairAttempt <= MAX_SCHEMA_REPAIR_ATTEMPTS;
+            repairAttempt++
         ) {
-            return {
-                success: false,
-                error: {
-                    code: "EMPTY_RESPONSE",
-                    message: "Groq returned an empty response."
+            console.log(
+                `\nAI generation attempt ${repairAttempt + 1}/${MAX_SCHEMA_REPAIR_ATTEMPTS + 1}`
+            );
+
+            const response = await generateWithRetry(groq, {
+                model: MODEL_NAME,
+                messages,
+
+                temperature: repairAttempt === 0 ? 0.2 : 0.1,
+                max_completion_tokens: 2048,
+
+                response_format: {
+                    type: "json_object"
                 }
-            };
+            });
+
+            // STEP 10: READ GROQ RESPONSE
+
+            const aiText =
+                response.choices?.[0]?.message?.content;
+
+            if (
+                typeof aiText !== "string" ||
+                !aiText.trim()
+            ) {
+                return {
+                    success: false,
+                    error: {
+                        code: "EMPTY_RESPONSE",
+                        message: "Groq returned an empty response."
+                    }
+                };
+            }
+
+            console.log("Groq response received.");
+
+            // STEP 11: VALIDATE AI RESPONSE
+
+            const validationResult =
+                validateAIResponse(aiText);
+
+            if (validationResult.valid) {
+                console.log(
+                    "Groq UI generation and validation successful."
+                );
+
+                return {
+                    success: true,
+                    message: "UI generated and validated successfully.",
+                    data: validationResult.data
+                };
+            }
+
+            // STEP 12: SAVE VALIDATION ERROR
+
+            lastValidationError =
+                validationResult.error ||
+                "Unknown schema validation error.";
+
+            console.warn(
+                "AI response failed schema validation:",
+                lastValidationError
+            );
+
+            // STEP 13: REQUEST JSON CORRECTION
+
+            if (repairAttempt < MAX_SCHEMA_REPAIR_ATTEMPTS) {
+                console.log(
+                    "Requesting corrected JSON from Groq..."
+                );
+
+                messages.push({
+                    role: "assistant",
+                    content: aiText
+                });
+
+                messages.push({
+                    role: "user",
+                    content: buildCorrectionMessage(
+                        lastValidationError
+                    )
+                });
+            }
         }
 
-        console.log("Groq response received.");
+        // STEP 14: RETURN ERROR AFTER ALL ATTEMPTS
 
-        // STEP 10: VALIDATE AI RESPONSE
-
-        const validationResult = validateAIResponse(aiText);
-
-        if (!validationResult.valid) {
-            return {
-                success: false,
-                error: {
-                    code: "INVALID_AI_RESPONSE",
-                    message: validationResult.error
-                }
-            };
-        }
-
-        // STEP 11: RETURN VALIDATED UI JSON
-
-        console.log("Groq UI generation successful.");
+        console.error(
+            "Groq could not generate valid JSON after all correction attempts."
+        );
 
         return {
-            success: true,
-            message: "UI generated and validated successfully.",
-            data: validationResult.data
+            success: false,
+            error: {
+                code: "INVALID_AI_RESPONSE",
+                message:
+                    `Groq could not generate valid UI JSON after ${
+                        MAX_SCHEMA_REPAIR_ATTEMPTS + 1
+                    } generation attempts. Last validation error: ${
+                        lastValidationError
+                    }`
+            }
         };
 
     } catch (error) {
@@ -264,7 +392,7 @@ export async function generateUI(formContext) {
         const errorName = error.name || "";
         const errorText = error.message || "";
 
-        // STEP 12: HANDLE TIMEOUT ERRORS
+        // STEP 15: HANDLE TIMEOUT ERRORS
 
         if (
             errorName.toLowerCase().includes("timeout") ||
@@ -279,7 +407,7 @@ export async function generateUI(formContext) {
             };
         }
 
-        // STEP 13: HANDLE API ERRORS
+        // STEP 16: HANDLE API ERRORS
 
         if (Number.isInteger(error.status)) {
 
@@ -310,7 +438,7 @@ export async function generateUI(formContext) {
             };
         }
 
-        // STEP 14: HANDLE OTHER ERRORS
+        // STEP 17: HANDLE OTHER ERRORS
 
         return {
             success: false,
@@ -322,5 +450,3 @@ export async function generateUI(formContext) {
         };
     }
 }
-
-
